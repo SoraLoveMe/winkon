@@ -8,6 +8,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unzip project
         run: unzip -o QingPing-Android.zip
+      - name: Fix regex escapes in RuleMatcher.kt
+        run: sed -i 's/\\d/\\\\d/g; s/\\s/\\\\s/g' QingPing/app/src/main/java/com/qingping/adblocker/engine/RuleMatcher.kt
       - uses: actions/setup-java@v4
         with:
           java-version: "17"
