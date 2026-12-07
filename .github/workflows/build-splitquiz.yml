@@ -126,33 +126,3 @@ jobs:
           git tag -d splitquiz-v1.1 || true
           git push origin :refs/tags/splitquiz-v1.1 || true
           gh release create splitquiz-v1.1 SplitQuizAI-v1.1-debug.apk --title "SplitQuizAI v1.1" --notes "自动激活问问Gemini输入框 + 分离式选项合并"
-      - "SplitQuizAI-Android.zip"
-  workflow_dispatch:
-permissions:
-  contents: write
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Unzip SplitQuizAI
-        run: unzip -o SplitQuizAI-Android.zip
-      - uses: actions/setup-java@v4
-        with:
-          java-version: "17"
-          distribution: "temurin"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
-      - name: Test and Build Debug APK
-        working-directory: SplitQuizAI
-        run: gradle assembleDebug --stacktrace
-      - name: Publish to GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cp SplitQuizAI/app/build/outputs/apk/debug/app-debug.apk SplitQuizAI-v1.0-debug.apk
-          gh release delete splitquiz-v1.0 -y || true
-          git tag -d splitquiz-v1.0 || true
-          git push origin :refs/tags/splitquiz-v1.0 || true
-          gh release create splitquiz-v1.0 SplitQuizAI-v1.0-debug.apk --title "SplitQuizAI v1.0" --notes "分屏答题助手 v1.0"
