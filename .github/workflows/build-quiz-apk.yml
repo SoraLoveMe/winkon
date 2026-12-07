@@ -17,6 +17,22 @@ jobs:
           curl -fL "https://drive.google.com/uc?export=download&id=13rI21BA93mhjBh0Gpxd0R3B-RJ6JaefV" -o proj.zip
           mkdir -p extracted
           unzip -o proj.zip -d extracted
+      - name: Fix ML Kit coroutine type inference in ScreenOcrExtractor.kt
+        run: |
+          python3 - << 'EOF'
+          import glob
+          for p in glob.glob("extracted/**/ScreenOcrExtractor.kt", recursive=True):
+              lines = open(p, encoding="utf-8").readlines()
+              for i, line in enumerate(lines):
+                  if "suspendCancellableCoroutine" in line and "<" not in line:
+                      if ".process(" in "".join(lines[i:i+8]) or "recognizer" in "".join(lines[i:i+8]):
+                          lines[i] = line.replace("suspendCancellableCoroutine", "suspendCancellableCoroutine<com.google.mlkit.vision.text.Text?>", 1)
+                  elif "suspendCoroutine" in line and "<" not in line:
+                      if ".process(" in "".join(lines[i:i+8]) or "recognizer" in "".join(lines[i:i+8]):
+                          lines[i] = line.replace("suspendCoroutine", "suspendCoroutine<com.google.mlkit.vision.text.Text?>", 1)
+              open(p, "w", encoding="utf-8").writelines(lines)
+          EOF
+
       - uses: actions/setup-java@v4
         with:
           java-version: "17"
