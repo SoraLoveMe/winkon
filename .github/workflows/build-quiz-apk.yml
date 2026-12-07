@@ -2,15 +2,21 @@ name: Build QuizAssistantSplitScreen APK
 on:
   push:
     paths:
+      - ".github/workflows/build-quiz-apk.yml"
       - "QuizAssistantSplitScreen.zip"
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip QuizAssistantSplitScreen
-        run: unzip -o QuizAssistantSplitScreen.zip
+      - name: Download v2.1 source from Google Drive
+        run: |
+          curl -fL "https://drive.google.com/uc?export=download&id=13rI21BA93mhjBh0Gpxd0R3B-RJ6JaefV" -o proj.zip
+          mkdir -p extracted
+          unzip -o proj.zip -d extracted
       - uses: actions/setup-java@v4
         with:
           java-version: "17"
@@ -19,10 +25,22 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Build Debug APK
-        working-directory: QuizAssistantSplitScreen
-        run: gradle assembleDebug --stacktrace
+        run: |
+          PROJ_DIR=$(dirname "$(find extracted -maxdepth 3 -name 'settings.gradle*' | head -n 1)")
+          echo "Building in $PROJ_DIR"
+          cd "$PROJ_DIR"
+          gradle assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/app-debug.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: QuizAssistantSplitScreen-debug-apk
-          path: QuizAssistantSplitScreen/app/build/outputs/apk/debug/app-debug.apk
+          name: QuizAssistantSplitScreen-v2.1-debug-apk
+          path: app-debug.apk
           retention-days: 30
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v2.1 -y || true
+          git tag -d v2.1 || true
+          git push origin :refs/tags/v2.1 || true
+          gh release create v2.1 app-debug.apk --title "QuizAssistantSplitScreen v2.1" --notes "Auto-built v2.1 debug APK"
