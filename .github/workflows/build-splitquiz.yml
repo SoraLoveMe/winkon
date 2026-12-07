@@ -12,6 +12,129 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Unzip SplitQuizAI and Apply v1.1 Patch
+        run: |
+          unzip -o SplitQuizAI-Android.zip
+          cat << 'EOF' | base64 -d | tar -xJ -C SplitQuizAI/app/src/main/java/com/splitquiz/ai
+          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
+          Z/sCAAAAAARZWg==
+          EOF
+      - uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Build Debug APK
+        working-directory: SplitQuizAI
+        run: gradle assembleDebug --stacktrace
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp SplitQuizAI/app/build/outputs/apk/debug/app-debug.apk SplitQuizAI-v1.1-debug.apk
+          gh release delete splitquiz-v1.1 -y || true
+          git tag -d splitquiz-v1.1 || true
+          git push origin :refs/tags/splitquiz-v1.1 || true
+          gh release create splitquiz-v1.1 SplitQuizAI-v1.1-debug.apk --title "SplitQuizAI v1.1" --notes "自动激活问问Gemini输入框 + 分离式选项合并"
+      - "SplitQuizAI-Android.zip"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Unzip SplitQuizAI
         run: unzip -o SplitQuizAI-Android.zip
       - uses: actions/setup-java@v4
