@@ -15,6 +15,158 @@ jobs:
       - name: Unzip SplitQuizAI and Apply v1.1 Patch
         run: |
           unzip -o SplitQuizAI-Android.zip
+          python3 - << 'EOF'
+          from pathlib import Path
+
+          gb = Path("SplitQuizAI/app/src/main/java/com/splitquiz/ai/GeminiBridge.kt")
+          s = gb.read_text(encoding="utf-8")
+          s = s.replace("val bottomWin = findBottomWindow(service, screenHeight)", "var bottomWin = findBottomWindow(service, screenHeight)")
+          s = s.replace("val root = bottomWin.root ?: return null", "var root = bottomWin.root ?: return null")
+          old_input = '''        val inputNode = findInputBox(root)
+            ?: run {
+                onProgress("下半屏未找到输入框")
+                return null
+            }'''
+          new_input = '''        var inputNode = findInputBox(root)
+        if (inputNode == null) {
+            val ph = collectPlaceholderNode(root, screenHeight)
+            if (ph != null && clickNodeOrParent(ph)) {
+                onProgress("正在激活 Gemini 输入框...")
+                delay(550)
+                bottomWin = findBottomWindow(service, screenHeight) ?: return null
+                root = bottomWin.root ?: return null
+                inputNode = findInputBox(root)
+            }
+        }
+        if (inputNode == null) {
+            onProgress("下半屏未找到输入框，请先点开输入栏")
+            return null
+        }'''
+          assert old_input in s
+          s = s.replace(old_input, new_input, 1)
+          helper = '''
+    private fun collectPlaceholderNode(root: AccessibilityNodeInfo, screenHeight: Int): AccessibilityNodeInfo? {
+        val midY = screenHeight / 2
+        val kws = listOf("问问 gemini", "ask gemini", "输入提示", "发消息")
+        var hit: AccessibilityNodeInfo? = null
+        fun dfs(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 25) return
+            val t = n.text?.toString()?.trim()?.lowercase().orEmpty()
+            val desc = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            if (r.top >= midY && r.width() > 0 && r.height() > 0 && kws.any { t.contains(it) || desc.contains(it) }) {
+                hit = n
+            }
+            for (i in 0 until n.childCount) dfs(n.getChild(i), d + 1)
+        }
+        dfs(root, 0)
+        return hit
+    }
+'''
+          s = s.replace("    private fun countAnsOccurrences", helper + "\n    private fun countAnsOccurrences", 1)
+          gb.write_text(s, encoding="utf-8")
+
+          qd = Path("SplitQuizAI/app/src/main/java/com/splitquiz/ai/QuizWindowDriver.kt")
+          q = qd.read_text(encoding="utf-8")
+          start_marker = "    private fun extractFromAccessibilityTree("
+          end_marker = "    /**\n     * 根据解析出的答案在上半屏精准点击对应选项"
+          before = q.split(start_marker)[0]
+          after = end_marker + q.split(end_marker)[1]
+          new_mid = '''    private data class RawItem(val text: String, val rect: Rect, val node: AccessibilityNodeInfo?)
+
+    private fun extractFromAccessibilityTree(root: AccessibilityNodeInfo, topBounds: Rect): ExtractedQuiz? {
+        val items = mutableListOf<RawItem>()
+        fun dfs(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 25) return
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            val label = n.text?.toString()?.trim().orEmpty().ifEmpty { n.contentDescription?.toString()?.trim().orEmpty() }
+            if (label.isNotEmpty() && r.width() > 0 && r.height() > 0 && r.top < topBounds.bottom) {
+                items.add(RawItem(label, r, n))
+            }
+            for (i in 0 until n.childCount) dfs(n.getChild(i), d + 1)
+        }
+        dfs(root, 0)
+        return assembleItems(items, topBounds, false)
+    }
+
+    private fun buildQuizFromOcr(lines: List<OcrEngine.OcrLine>, topBounds: Rect): ExtractedQuiz? {
+        return assembleItems(lines.map { RawItem(it.text, it.boundsInScreen, null) }, topBounds, true)
+    }
+
+    private fun assembleItems(items: List<RawItem>, topBounds: Rect, fromOcr: Boolean): ExtractedQuiz? {
+        val opts = mutableListOf<OptionTarget>()
+        val used = mutableSetOf<Int>()
+        for (i in items.indices) {
+            if (i in used) continue
+            val it = items[i]
+            val pref = OPTION_PREFIX_REGEX.find(it.text)
+            if (pref != null) {
+                opts.add(OptionTarget(it.text, pref.groupValues[1].uppercase(), it.rect, it.node))
+                used.add(i)
+            } else if (PURE_LETTER_REGEX.matches(it.text)) {
+                val letter = it.text.uppercase()
+                val pairIdx = items.indices.firstOrNull { j ->
+                    j != i && j !in used && items[j].rect.left >= it.rect.right - 10 &&
+                        kotlin.math.abs(items[j].rect.centerY() - it.rect.centerY()) <= 55 &&
+                        !PURE_LETTER_REGEX.matches(items[j].text)
+                }
+                if (pairIdx != null) {
+                    used.add(i); used.add(pairIdx)
+                    val b = items[pairIdx]
+                    opts.add(OptionTarget("$letter. ${b.text}", letter, b.rect, b.node ?: it.node))
+                } else if (it.node?.isClickable == true) {
+                    used.add(i)
+                    opts.add(OptionTarget(letter, letter, it.rect, it.node))
+                }
+            } else if (it.text in listOf("正确", "错误", "对", "错")) {
+                used.add(i)
+                opts.add(OptionTarget(it.text, null, it.rect, it.node))
+            }
+        }
+        val qText = items.indices.filter { it !in used }.map { items[it] }
+            .filter { it.text.length >= 2 && !Regex("^\\d+\\s*/\\s*\\d+$").matches(it.text) }
+            .sortedBy { it.rect.top }.map { it.text }.distinct().joinToString(" ").trim()
+        val dedupOpts = opts.distinctBy { "${it.letter}:${it.label}" }.sortedBy { it.bounds.top }
+        if (qText.isEmpty() && dedupOpts.isEmpty()) return null
+        return ExtractedQuiz(if (qText.isNotEmpty()) qText else dedupOpts.joinToString(" ") { it.label }, dedupOpts, topBounds, fromOcr)
+    }
+
+'''
+          qd.write_text(before + new_mid + after, encoding="utf-8")
+          EOF
+      - uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Build Debug APK
+        working-directory: SplitQuizAI
+        run: gradle assembleDebug --stacktrace
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp SplitQuizAI/app/build/outputs/apk/debug/app-debug.apk SplitQuizAI-v1.1-debug.apk
+          gh release delete splitquiz-v1.1 -y || true
+          git tag -d splitquiz-v1.1 || true
+          git push origin :refs/tags/splitquiz-v1.1 || true
+          gh release create splitquiz-v1.1 SplitQuizAI-v1.1-debug.apk --title "SplitQuizAI v1.1" --notes "自动激活问问Gemini输入框 + 分离式选项合并"
+      - "SplitQuizAI-Android.zip"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip SplitQuizAI and Apply v1.1 Patch
+        run: |
+          unzip -o SplitQuizAI-Android.zip
           cat << 'EOF' | base64 -d | tar -xJ -C SplitQuizAI/app/src/main/java/com/splitquiz/ai
           /Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4Hf/FJ1dACOZSaaw/73LgCvs0nBMuq/FcjP/99QNJLGtI66k
           HfPxAWo3Y07+unudjUHm6yOtthngeBUCPDHodB8bHGb786A/PLesBwcUh4J1vMscQF0ztx2KGd3s4GW3
